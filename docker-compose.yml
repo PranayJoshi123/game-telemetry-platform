@@ -1,0 +1,77 @@
+services:
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.0
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    ports:
+      - "2181:2181"
+
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+    depends_on:
+      - zookeeper
+    ports:
+      - "9092:9092"
+
+  ingestion_api:
+    build: ./ingestion_api
+    ports:
+      - "8000:8000"
+    environment:
+      - KAFKA_BROKER=kafka:9092
+      - KAFKA_TOPIC=game_events
+    depends_on:
+      - kafka
+
+  data_generator:
+    build: ./data_generator
+    environment:
+      - INGESTION_API_URL=http://ingestion_api:8000/event
+      - EVENTS_PER_SECOND=5
+    depends_on:
+      - ingestion_api
+
+  spark_pipeline:
+    build: ./spark_pipeline
+    environment:
+      - KAFKA_BROKER=kafka:9092
+      - KAFKA_TOPIC=game_events
+      - DATA_LAKE_PATH=/app/data_lake/events
+      - CHECKPOINT_PATH=/app/data_lake/checkpoints/game_events
+    volumes:
+      - ./data_lake:/app/data_lake
+    depends_on:
+      - kafka
+
+  dashboard:
+    build: ./dashboard
+    ports:
+      - "8501:8501"
+    environment:
+      - DATA_LAKE_PATH=/app/data_lake/events
+    volumes:
+      - ./data_lake:/app/data_lake
+    depends_on:
+      - spark_pipeline
+
+  airflow:
+    image: apache/airflow:2.8.1
+    command: standalone
+    ports:
+      - "8080:8080"
+    environment:
+      - AIRFLOW__CORE__EXECUTOR=SequentialExecutor
+      - AIRFLOW__CORE__LOAD_EXAMPLES=False
+      - _AIRFLOW_WWW_USER_CREATE=true
+      - _AIRFLOW_WWW_USER_USERNAME=admin
+      - _AIRFLOW_WWW_USER_PASSWORD=admin
+    volumes:
+      - ./airflow/dags:/opt/airflow/dags
